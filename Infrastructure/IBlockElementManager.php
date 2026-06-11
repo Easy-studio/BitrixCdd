@@ -72,6 +72,11 @@ class IBlockElementManager
 
         // Обновление свойств
         if (!empty($properties)) {
+            $iblockId = $this->getElementIblockId($elementId);
+            if ($iblockId) {
+                $properties = $this->prepareFilePropertiesForReplace($iblockId, $elementId, $properties);
+            }
+
             $result = $el->Update($elementId, ['PROPERTY_VALUES' => $properties]);
 
             if (!$result) {
@@ -81,6 +86,67 @@ class IBlockElementManager
         }
 
         return true;
+    }
+
+    /**
+     * Получить ID инфоблока элемента
+     */
+    private function getElementIblockId(int $elementId): int
+    {
+        $row = ElementTable::getList([
+            'select' => ['IBLOCK_ID'],
+            'filter' => ['=ID' => $elementId],
+            'limit' => 1,
+        ])->fetch();
+
+        return (int)($row['IBLOCK_ID'] ?? 0);
+    }
+
+    /**
+     * Подготовить файловые свойства к замене значений.
+     *
+     * CIBlockElement::Update с PROPERTY_VALUES для файловых свойств дописывает
+     * новые значения, не удаляя старые. Чтобы значения заменялись, старые
+     * помечаются на удаление (['del' => 'Y']), новые передаются с ключами nX.
+     */
+    private function prepareFilePropertiesForReplace(int $iblockId, int $elementId, array $properties): array
+    {
+        $filePropCodes = [];
+        $res = \CIBlockProperty::GetList([], ['IBLOCK_ID' => $iblockId, 'PROPERTY_TYPE' => 'F']);
+        while ($prop = $res->Fetch()) {
+            if (!empty($prop['CODE'])) {
+                $filePropCodes[$prop['CODE']] = true;
+            }
+        }
+
+        foreach ($properties as $code => $value) {
+            if (empty($filePropCodes[$code])) {
+                continue;
+            }
+
+            $replacement = [];
+
+            $res = \CIBlockElement::GetProperty($iblockId, $elementId, [], ['CODE' => $code]);
+            while ($current = $res->Fetch()) {
+                if (!empty($current['PROPERTY_VALUE_ID']) && !empty($current['VALUE'])) {
+                    $replacement[$current['PROPERTY_VALUE_ID']] = ['VALUE' => ['del' => 'Y']];
+                }
+            }
+
+            // Одиночное значение (CFile::MakeFileArray) приводим к списку
+            $newValues = (is_array($value) && !isset($value['tmp_name'])) ? $value : [$value];
+            $index = 0;
+            foreach ($newValues as $fileArray) {
+                if (empty($fileArray)) {
+                    continue;
+                }
+                $replacement['n' . $index++] = ['VALUE' => $fileArray];
+            }
+
+            $properties[$code] = $replacement;
+        }
+
+        return $properties;
     }
 
     /**
