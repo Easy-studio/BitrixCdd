@@ -225,6 +225,11 @@ class IBlockConfigEntity
             $additionalFields['USER_TYPE_SETTINGS'] = $property['settings'];
         }
 
+        // Вид списочного свойства: 'C' - чекбоксы/радио, 'L' - выпадающий список (default)
+        if (isset($property['list_type'])) {
+            $additionalFields['LIST_TYPE'] = $property['list_type'];
+        }
+
         // Для списочных свойств (type=L) добавляем значения
         $propType = $property['type'] ?? 'S';
         $values = $property['VALUES'] ?? $property['values'] ?? [];
