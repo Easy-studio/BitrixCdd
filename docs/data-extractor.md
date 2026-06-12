@@ -103,6 +103,42 @@ $item['DOCUMENT'] = [
 
 Полезно для скачиваемых файлов, где нужно показать размер и формат.
 
+## resize -- уменьшенные копии изображений (webp)
+
+Опция `resize` для файловых полей: extractor возвращает URL уменьшенной webp-копии вместо оригинала. Ресайз пропорциональный (вписывание в рамку), делается через `CFile::ResizeImageGet` (кеш Битрикса в `upload/resize_cache`), webp-копия сохраняется рядом с ресайзнутым файлом и пересоздаётся только при изменении исходника.
+
+Для файлового свойства опция задаётся на свойстве (как `typograph`):
+
+```php
+'properties' => [
+    'MEDIA' => [
+        'name' => 'Фото и видео',
+        'type' => 'F',
+        'multiple' => true,
+        'resize' => ['width' => 700, 'height' => 470],
+    ],
+],
+```
+
+Для стандартных полей `PREVIEW_PICTURE`/`DETAIL_PICTURE` -- в `include_standard_fields` (ассоциативная форма) или явной секции `fields`:
+
+```php
+'include_standard_fields' => ['NAME', 'PREVIEW_PICTURE' => ['resize' => ['width' => 700, 'height' => 470]]],
+// либо
+'fields' => [
+    'PREVIEW_PICTURE' => ['type' => 'standard', 'resize' => ['width' => 700, 'height' => 470]],
+],
+```
+
+Результат: само поле содержит URL ресайза, оригинал доступен в поле с суффиксом `_ORIGINAL`:
+
+```php
+$item['MEDIA'];          // ['/upload/resize_cache/.../img.jpg.webp', ...]
+$item['MEDIA_ORIGINAL']; // ['/upload/iblock/.../img.jpg', ...] -- те же индексы
+```
+
+Не-изображения (видео, документы) ресайз пропускает: в поле остаётся URL оригинала, соответствие индексов с `_ORIGINAL` сохраняется. Если на сервере нет webp (GD без `imagewebp`), возвращается ресайз в исходном формате. Поддерживается только `property_type: file` и стандартные поля-картинки; `file_info` не обрабатывается.
+
 ---
 
 ## CRUD-операции (IBlockConfigManager)

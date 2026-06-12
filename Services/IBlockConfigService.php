@@ -861,6 +861,7 @@ class IBlockConfigService
         $fields = [];
 
         // include_standard_fields: false (default) | true | array
+        // Элемент массива: 'NAME' или 'PREVIEW_PICTURE' => ['resize' => [...]] (опции поля)
         $standardFields = $config['include_standard_fields'] ?? false;
         if ($standardFields === true) {
             $defaultStandard = ['NAME', 'SORT', 'PREVIEW_TEXT', 'PREVIEW_PICTURE', 'DETAIL_TEXT', 'DETAIL_PICTURE'];
@@ -868,8 +869,12 @@ class IBlockConfigService
                 $fields[$sf] = ['type' => 'standard'];
             }
         } elseif (is_array($standardFields)) {
-            foreach ($standardFields as $sf) {
-                $fields[$sf] = ['type' => 'standard'];
+            foreach ($standardFields as $key => $sf) {
+                if (is_string($key) && is_array($sf)) {
+                    $fields[$key] = array_merge(['type' => 'standard'], $sf);
+                } else {
+                    $fields[$sf] = ['type' => 'standard'];
+                }
             }
         }
 
@@ -895,11 +900,16 @@ class IBlockConfigService
             if (($fieldConfig['type'] ?? '') !== 'property') {
                 continue;
             }
-            if (isset($fieldConfig['property_type'])) {
+            $propConfig = $config['properties'][$fieldName] ?? null;
+            if ($propConfig === null) {
                 continue;
             }
-            if (isset($config['properties'][$fieldName])) {
-                $fieldConfig['property_type'] = $this->inferPropertyType($config['properties'][$fieldName]);
+            if (!isset($fieldConfig['property_type'])) {
+                $fieldConfig['property_type'] = $this->inferPropertyType($propConfig);
+            }
+            // Опция resize задаётся на свойстве (как typograph) и переносится в поле
+            if (!isset($fieldConfig['resize']) && isset($propConfig['resize'])) {
+                $fieldConfig['resize'] = $propConfig['resize'];
             }
         }
         unset($fieldConfig);

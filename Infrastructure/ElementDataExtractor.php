@@ -17,6 +17,7 @@ class ElementDataExtractor
 {
     private IBlockConfigService $configService;
     private ?Typographer $typographer = null;
+    private ?ImageProcessor $imageProcessor = null;
 
     public function __construct(IBlockConfigService $configService)
     {
@@ -29,6 +30,14 @@ class ElementDataExtractor
             $this->typographer = new Typographer();
         }
         return $this->typographer;
+    }
+
+    private function getImageProcessor(): ImageProcessor
+    {
+        if ($this->imageProcessor === null) {
+            $this->imageProcessor = new ImageProcessor();
+        }
+        return $this->imageProcessor;
     }
 
     /**
@@ -120,18 +129,39 @@ class ElementDataExtractor
                 $value = isset($fields[$rawKey]) ? $fields[$rawKey] : ($fields[$fieldName] ?? null);
 
                 if (in_array($fieldName, ['PREVIEW_PICTURE', 'DETAIL_PICTURE']) && $value) {
-                    $value = \CFile::GetPath($value);
+                    $fileId = $value;
+                    $value = \CFile::GetPath($fileId);
+
+                    if (!empty($fieldConfig['resize'])) {
+                        $result[$fieldName . '_ORIGINAL'] = $value;
+                        $resized = $this->getImageProcessor()->resize($fileId, $fieldConfig['resize']);
+                        if ($resized !== null) {
+                            $value = $resized;
+                        }
+                    }
                 }
 
                 $result[$fieldName] = $value;
             } elseif ($fieldType === 'property') {
                 $propertyType = $fieldConfig['property_type'] ?? 'string';
-                $result[$fieldName] = $this->transformProperty(
+                $resize = ($propertyType === 'file' && !empty($fieldConfig['resize']))
+                    ? $fieldConfig['resize']
+                    : null;
+                $value = $this->transformProperty(
                     $elementId,
                     $iblockId,
                     $fieldName,
-                    $propertyType
+                    $propertyType,
+                    $resize
                 );
+
+                if ($resize !== null) {
+                    // С resize файловое свойство возвращается парой: ресайз + оригинал
+                    $result[$fieldName] = $value['VALUE'];
+                    $result[$fieldName . '_ORIGINAL'] = $value['ORIGINAL'];
+                } else {
+                    $result[$fieldName] = $value;
+                }
             }
         }
 
@@ -149,19 +179,25 @@ class ElementDataExtractor
      * @param int $iblockId ID инфоблока
      * @param string $propertyCode Код свойства
      * @param string $propertyType Тип свойства (string, file, text, enum)
+     * @param array|null $resize Параметры ресайза для file: ['width' => W, 'height' => H].
+     *                           Если заданы, возвращается ['VALUE' => ресайз, 'ORIGINAL' => оригинал]
      * @return mixed Преобразованное значение
      */
-    private function transformProperty(int $elementId, int $iblockId, string $propertyCode, string $propertyType)
+    private function transformProperty(int $elementId, int $iblockId, string $propertyCode, string $propertyType, ?array $resize = null)
     {
+        if ($resize !== null && $propertyType !== 'file') {
+            $resize = null;
+        }
+
         if (!$elementId || !$iblockId) {
-            return $this->getEmptyValue($propertyType);
+            return $this->wrapResized($this->getEmptyValue($propertyType), $resize);
         }
 
         // CIBlockElement::GetProperty не имеет D7 аналога для получения свойств элемента
         $propRes = \CIBlockElement::GetProperty($iblockId, $elementId, [], ['CODE' => $propertyCode]);
 
         if (!$propRes) {
-            return $this->getEmptyValue($propertyType);
+            return $this->wrapResized($this->getEmptyValue($propertyType), $resize);
         }
 
         $values = [];
@@ -185,9 +221,9 @@ class ElementDataExtractor
         if (empty($values)) {
             // Для одиночных файловых свойств возвращаем пустую строку, а не массив
             if (($propertyType === 'file' || $propertyType === 'file_info') && !$isMultiple) {
-                return $propertyType === 'file_info' ? null : '';
+                return $this->wrapResized($propertyType === 'file_info' ? null : '', $resize);
             }
-            return $this->getEmptyValue($propertyType);
+            return $this->wrapResized($this->getEmptyValue($propertyType), $resize);
         }
 
         switch ($propertyType) {
@@ -203,13 +239,20 @@ class ElementDataExtractor
 
             case 'file':
                 if ($isMultiple) {
+                    if ($resize !== null) {
+                        return $this->transformMultipleFilesResized($values, $resize);
+                    }
                     return $this->transformMultipleFiles($values);
                 }
-                if (!empty($values[0])) {
-                    $fileId = is_array($values[0]) ? ($values[0]['ID'] ?? null) : $values[0];
-                    return $fileId ? \CFile::GetPath($fileId) : null;
+                $fileId = !empty($values[0])
+                    ? (is_array($values[0]) ? ($values[0]['ID'] ?? null) : $values[0])
+                    : null;
+                $original = $fileId ? \CFile::GetPath($fileId) : null;
+                if ($resize !== null) {
+                    $resized = $fileId ? $this->getImageProcessor()->resize($fileId, $resize) : null;
+                    return ['VALUE' => $resized ?? $original, 'ORIGINAL' => $original];
                 }
-                return null;
+                return $original;
 
             case 'text':
                 if ($isMultiple) {
@@ -295,6 +338,51 @@ class ElementDataExtractor
         }
 
         return $filePaths;
+    }
+
+    /**
+     * Преобразовать массив ID файлов в пары URL: ресайз (webp) + оригинал
+     *
+     * Не-изображения (видео, документы) ресайз пропускает - в VALUE остаётся оригинал,
+     * порядок и соответствие индексов VALUE/ORIGINAL сохраняются.
+     *
+     * @param array $fileIds Массив ID файлов
+     * @param array $resize ['width' => W, 'height' => H]
+     * @return array{VALUE: array, ORIGINAL: array}
+     */
+    private function transformMultipleFilesResized(array $fileIds, array $resize): array
+    {
+        $resized = [];
+        $originals = [];
+
+        foreach ($fileIds as $fileId) {
+            $id = is_array($fileId) ? ($fileId['ID'] ?? null) : $fileId;
+            if (!$id) {
+                continue;
+            }
+            $original = \CFile::GetPath($id);
+            if (!$original) {
+                continue;
+            }
+            $originals[] = $original;
+            $resized[] = $this->getImageProcessor()->resize($id, $resize) ?? $original;
+        }
+
+        return ['VALUE' => $resized, 'ORIGINAL' => $originals];
+    }
+
+    /**
+     * Обернуть пустое значение в пару VALUE/ORIGINAL при заданном resize
+     *
+     * @param mixed $value
+     * @return mixed
+     */
+    private function wrapResized($value, ?array $resize)
+    {
+        if ($resize === null) {
+            return $value;
+        }
+        return ['VALUE' => $value, 'ORIGINAL' => $value];
     }
 
     /**
