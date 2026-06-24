@@ -301,12 +301,15 @@ class MailEventManager
         }
 
         try {
-            $user = \Bitrix\Main\UserTable::getById($userId)->fetch();
+            // CUser::GetByID отдаёт и UF-поля (UserTable::getById их не возвращает),
+            // это нужно для триггеров по UF — например UF_NOT_MODERATED.
+            $user = \CUser::GetByID($userId)->Fetch();
             if ($user) {
                 self::$userFieldsCache[$userId] = $user;
                 self::log('onBeforeUserUpdate: cached user data', [
                     'userId' => $userId,
-                    'ACTIVE' => $user['ACTIVE'] ?? 'NOT SET'
+                    'ACTIVE' => $user['ACTIVE'] ?? 'NOT SET',
+                    'UF_NOT_MODERATED' => $user['UF_NOT_MODERATED'] ?? 'NOT SET'
                 ]);
             }
         } catch (\Exception $e) {
@@ -393,7 +396,9 @@ class MailEventManager
                 unset(self::$userFieldsCache[$userId]);
             }
 
-            if ($oldFieldValue !== $oldValue || $newFieldValue !== $newValue) {
+            // Приводим к строке: булевы UF-поля могут прийти как int/строка/пусто,
+            // а ACTIVE как 'N'/'Y' — каст на них не влияет.
+            if ((string)$oldFieldValue !== (string)$oldValue || (string)$newFieldValue !== (string)$newValue) {
                 self::log('checkConditions: field_changed FAILED');
                 return false;
             }
