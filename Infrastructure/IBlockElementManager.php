@@ -1,5 +1,7 @@
 <?php
 
+declare(strict_types=1);
+
 namespace BitrixCdd\Infrastructure;
 
 use Bitrix\Main\Loader;
@@ -72,12 +74,7 @@ class IBlockElementManager
 
         // Обновление свойств
         if (!empty($properties)) {
-            $result = $el->Update($elementId, ['PROPERTY_VALUES' => $properties]);
-
-            if (!$result) {
-                error_log("Error updating properties: " . $el->LAST_ERROR);
-                return false;
-            }
+            \CIBlockElement::SetPropertyValuesEx($elementId, false, $properties);
         }
 
         return true;
