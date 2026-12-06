@@ -433,6 +433,10 @@ class IBlockConfigService
                 $prepared[$propCode]['USER_TYPE'] = $propConfig['user_type'];
             }
 
+            if ($prepared[$propCode]['PROPERTY_TYPE'] === 'L' && isset($propConfig['list_type'])) {
+                $prepared[$propCode]['LIST_TYPE'] = $propConfig['list_type'];
+            }
+
             // Обработка VALUES для enum (L) -- поддержка values и VALUES + shorthand
             $values = $propConfig['VALUES'] ?? $propConfig['values'] ?? [];
             if (!empty($values)) {
